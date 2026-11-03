@@ -2,7 +2,7 @@
 //! rules require out, at the hour they start.
 //!
 //! The engine knows no law. Thresholds, wording and citations live in a rulebook (`rulebooks/*.json`),
-//! one per jurisdiction; California's ships embedded.
+//! one per jurisdiction; California's and Turkey's ship embedded (`rulebook("US-CA" | "TR")`).
 //!
 //! The one piece of science here is the NowCast. Cal/OSHA §5141.1 is written against the *current*
 //! AQI, which AirNow computes as a NowCast over the last 12 hours. A model's `us_aqi` is usually the
@@ -19,6 +19,12 @@ pub struct RawHour {
     pub time: String,
     pub pm25: Option<f64>,
     pub temp_c: Option<f64>,
+    /// Relative humidity, %: with `temp_c` it gives the heat index.
+    #[serde(default)]
+    pub rh: Option<f64>,
+    /// PM10, µg/m³: Turkey's national index is built on it.
+    #[serde(default)]
+    pub pm10: Option<f64>,
 }
 
 /// One hour with every metric a rulebook may name.
@@ -37,6 +43,13 @@ pub struct Rule {
     /// `{value}` is the metric, `{aqi}` the hour's NowCast AQI.
     pub action: String,
     pub cite: String,
+    /// `law` (a binding threshold) or `guidance` (official advice with no legal force). Absent = law,
+    /// which is what every rule in the first rulebook was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<String>,
+    /// The action in other languages, by code: `{"en": "…"}`. `Rulebook::localized` picks one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub i18n: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -44,6 +57,40 @@ pub struct Rulebook {
     pub jurisdiction: String,
     pub name: String,
     pub rules: Vec<Rule>,
+    /// The clear-window line, `{first}` and `{last}` being clock times. English when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_text: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub clear_i18n: BTreeMap<String, String>,
+    /// Language the `action` strings are written in; `localized` is a no-op for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// The documents the rules cite, `{id, title, url, basis}`, so a page can print them. Data only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl Rulebook {
+    /// The same rules with every action (and the clear-window line) in `lang` where the rulebook has
+    /// it, the original wording where it does not. Thresholds never change with the language.
+    pub fn localized(&self, lang: &str) -> Rulebook {
+        let mut b = self.clone();
+        if b.lang.as_deref() == Some(lang) {
+            return b;
+        }
+        for r in &mut b.rules {
+            if let Some(t) = r.i18n.get(lang) {
+                r.action = t.clone();
+            }
+        }
+        if let Some(t) = b.clear_i18n.get(lang) {
+            b.clear_text = Some(t.clone());
+        }
+        b.lang = Some(lang.into());
+        b
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -52,6 +99,9 @@ pub struct Action {
     pub rule: String,
     pub cite: String,
     pub text: String,
+    /// `law` | `guidance`, copied from the rule; absent on the clear-window line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub basis: Option<String>,
 }
 
 /// What a building's air handler should do with outside air (Track 3 of the hackathon: BMS).
@@ -103,6 +153,9 @@ pub struct Ground {
     pub nearest_lat: Option<f64>,
     #[serde(default)]
     pub nearest_lon: Option<f64>,
+    /// Whose monitor: "AirNow" when absent, else e.g. "ÇŞİDB" (Turkey's national network).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -143,11 +196,67 @@ pub const MAX_FACTOR: f64 = 3.0;
 /// e-folding time of a ground correction, hours.
 pub const CORRECTION_HOURS: f64 = 12.0;
 
-pub const METRICS: [&str; 5] = ["us_aqi_pm25", "pm25_nowcast_ugm3", "pm25_ugm3", "temp_f", "temp_c"];
+pub const METRICS: [&str; 11] = [
+    "us_aqi_pm25",
+    "pm25_nowcast_ugm3",
+    "pm25_ugm3",
+    "pm25_24h_ugm3",
+    "pm10_ugm3",
+    "pm10_24h_ugm3",
+    "temp_f",
+    "temp_c",
+    "rh_pct",
+    "heat_index_c",
+    "heat_index_f",
+];
 
 /// California, outdoor workplaces: §5141.1 smoke, §3395 heat.
 pub fn us_ca() -> Rulebook {
     serde_json::from_str(include_str!("../rulebooks/us-ca.json")).expect("embedded rulebook parses")
+}
+
+/// Turkey: national air quality index bands and heat guidance. Mostly guidance, labelled per rule.
+pub fn tr() -> Rulebook {
+    serde_json::from_str(include_str!("../rulebooks/tr.json")).expect("embedded rulebook parses")
+}
+
+/// An embedded rulebook by jurisdiction code: "US-CA", "TR".
+pub fn rulebook(id: &str) -> Option<Rulebook> {
+    match id {
+        "US-CA" => Some(us_ca()),
+        "TR" => Some(tr()),
+        _ => None,
+    }
+}
+
+/// NWS heat index (Rothfusz regression with its two adjustments), °F in, °F out. Below ~80 °F the
+/// simple Steadman form, as the NWS does. Humidity in %.
+pub fn heat_index_f(t: f64, rh: f64) -> f64 {
+    let simple = 0.5 * (t + 61.0 + (t - 68.0) * 1.2 + rh * 0.094);
+    if (simple + t) / 2.0 < 80.0 {
+        return simple;
+    }
+    let mut hi = -42.379 + 2.049_015_23 * t + 10.143_331_27 * rh - 0.224_755_41 * t * rh - 0.006_837_83 * t * t
+        - 0.054_817_17 * rh * rh
+        + 0.001_228_74 * t * t * rh
+        + 0.000_852_82 * t * rh * rh
+        - 0.000_001_99 * t * t * rh * rh;
+    if rh < 13.0 && (80.0..=112.0).contains(&t) {
+        hi -= ((13.0 - rh) / 4.0) * ((17.0 - (t - 95.0).abs()) / 17.0).sqrt();
+    } else if rh > 85.0 && (80.0..=87.0).contains(&t) {
+        hi += ((rh - 85.0) / 10.0) * ((87.0 - t) / 5.0);
+    }
+    hi
+}
+
+/// Trailing 24-hour mean at every hour; needs 18 of the 24 values, as a daily mean usually does.
+fn mean_24h(v: &[Option<f64>]) -> Vec<Option<f64>> {
+    (0..v.len())
+        .map(|i| {
+            let w: Vec<f64> = v[i.saturating_sub(23)..=i].iter().flatten().copied().collect();
+            (w.len() >= 18).then(|| w.iter().sum::<f64>() / w.len() as f64)
+        })
+        .collect()
 }
 
 /// EPA NowCast for PM2.5, `recent_first[0]` being the latest hour, up to 12 hours used.
@@ -188,12 +297,30 @@ pub fn nowcast_series(pm25: &[Option<f64>]) -> Vec<Option<f64>> {
 pub fn metrics(raw: &[RawHour]) -> Vec<Hour> {
     let pm: Vec<Option<f64>> = raw.iter().map(|h| h.pm25).collect();
     let now = nowcast_series(&pm);
+    let pm25_24 = mean_24h(&pm);
+    let pm10_24 = mean_24h(&raw.iter().map(|h| h.pm10).collect::<Vec<_>>());
     raw.iter()
         .zip(now)
-        .map(|(h, nc)| {
+        .enumerate()
+        .map(|(i, (h, nc))| {
             let mut m = BTreeMap::new();
             if let Some(v) = h.pm25 {
                 m.insert("pm25_ugm3".into(), v);
+            }
+            if let Some(v) = pm25_24[i] {
+                m.insert("pm25_24h_ugm3".into(), v);
+            }
+            if let Some(v) = h.pm10 {
+                m.insert("pm10_ugm3".into(), v);
+            }
+            if let Some(v) = pm10_24[i] {
+                m.insert("pm10_24h_ugm3".into(), v);
+            }
+            if let (Some(c), Some(rh)) = (h.temp_c, h.rh) {
+                let f = heat_index_f(c * 9.0 / 5.0 + 32.0, rh);
+                m.insert("rh_pct".into(), rh);
+                m.insert("heat_index_f".into(), f);
+                m.insert("heat_index_c".into(), (f - 32.0) * 5.0 / 9.0);
             }
             if let Some(v) = nc {
                 m.insert("pm25_nowcast_ugm3".into(), v);
@@ -234,7 +361,13 @@ pub fn plan(hours: &[Hour], book: &Rulebook) -> Vec<Action> {
         rules.sort_by(|a, b| b.gte.total_cmp(&a.gte));
         for r in rules {
             if let Some(h) = hours.iter().find(|h| crossed(h, r)) {
-                out.push(Action { time: h.time.clone(), rule: r.id.clone(), cite: r.cite.clone(), text: render(r, h) });
+                out.push(Action {
+                    time: h.time.clone(),
+                    rule: r.id.clone(),
+                    cite: r.cite.clone(),
+                    text: render(r, h),
+                    basis: Some(r.basis.clone().unwrap_or_else(|| "law".into())),
+                });
                 break;
             }
         }
@@ -249,7 +382,13 @@ pub fn plan(hours: &[Hour], book: &Rulebook) -> Vec<Action> {
             time: hours[0].time.clone(),
             rule: "plan".into(),
             cite: String::new(),
-            text: format!("Heavy work in clear hours: {first}–{last}"),
+            text: book
+                .clear_text
+                .as_deref()
+                .unwrap_or("Heavy work in clear hours: {first}–{last}")
+                .replace("{first}", first)
+                .replace("{last}", last),
+            basis: None,
         });
     }
     out.sort_by(|a, b| a.time.cmp(&b.time));
@@ -351,7 +490,8 @@ fn confidence(fire: Option<FireNote>, ground: Option<GroundNote>) -> Confidence 
         Some(g) => {
             let agree = g.divergence < AGREE_DIVERGENCE;
             notes.push(format!(
-                "AirNow monitor {}, {:.0} km away, read {:.1} µg/m³ at {}; the model had {:.1}.{}",
+                "{} monitor {}, {:.0} km away, read {:.1} µg/m³ at {}; the model had {:.1}.{}",
+                g.reading.source.as_deref().unwrap_or("AirNow"),
                 g.reading.nearest,
                 g.reading.nearest_km,
                 g.reading.pm25,
@@ -366,7 +506,7 @@ fn confidence(fire: Option<FireNote>, ground: Option<GroundNote>) -> Confidence 
             if agree { "sensor-confirmed" } else { "model-adjusted" }
         }
         None => {
-            notes.push("No AirNow monitor within 25 km to check the model against.".into());
+            notes.push("No ground monitor within 25 km to check the model against.".into());
             "model-only"
         }
     };
@@ -412,7 +552,7 @@ mod tests {
     use super::*;
 
     fn raw(hour: u32, pm25: f64, temp_c: f64) -> RawHour {
-        RawHour { time: format!("2026-10-24T{hour:02}:00"), pm25: Some(pm25), temp_c: Some(temp_c) }
+        RawHour { time: format!("2026-10-24T{hour:02}:00"), pm25: Some(pm25), temp_c: Some(temp_c), rh: None, pm10: None }
     }
 
     #[test]
@@ -481,6 +621,7 @@ mod tests {
             nearest_km: 4.2,
             nearest_lat: Some(36.785),
             nearest_lon: Some(-119.773),
+            source: None,
         }
     }
 
@@ -536,6 +677,57 @@ mod tests {
         let c = confidence(Some(f), None);
         assert!(c.notes[0].starts_with("Active fire 33 km N"), "{}", c.notes[0]);
         assert!(fire_note(36.75, -119.77, &[]).is_none());
+    }
+
+    #[test]
+    fn heat_index_matches_the_nws_table() {
+        // NWS heat index chart: 90 °F at 50 % → 95 °F; 100 °F at 40 % → 109 °F; 80 °F at 40 % → 80 °F.
+        assert!((heat_index_f(90.0, 50.0) - 95.0).abs() < 1.0, "{}", heat_index_f(90.0, 50.0));
+        assert!((heat_index_f(100.0, 40.0) - 109.0).abs() < 1.0, "{}", heat_index_f(100.0, 40.0));
+        assert!((heat_index_f(80.0, 40.0) - 80.0).abs() < 1.0, "{}", heat_index_f(80.0, 40.0));
+    }
+
+    #[test]
+    fn humidity_and_pm10_reach_the_metrics_with_24h_means() {
+        let raw: Vec<RawHour> = (0..24)
+            .map(|h| RawHour { rh: Some(50.0), pm10: Some(if h < 12 { 40.0 } else { 80.0 }), ..raw(h, 10.0, 32.2) })
+            .collect();
+        let m = metrics(&raw);
+        assert!(!m[16].metrics.contains_key("pm10_24h_ugm3"), "17 values are not a daily mean");
+        let last = &m[23].metrics;
+        assert_eq!(last["pm10_24h_ugm3"], 60.0);
+        assert_eq!(last["pm25_24h_ugm3"], 10.0);
+        assert!((last["heat_index_f"] - 95.0).abs() < 1.0);
+        assert!((last["heat_index_c"] - 35.0).abs() < 0.6);
+    }
+
+    #[test]
+    fn turkey_rulebook_loads_names_only_known_metrics_and_labels_every_rule() {
+        let b = tr();
+        assert_eq!(b.jurisdiction, "TR");
+        assert!(!b.rules.is_empty());
+        for r in &b.rules {
+            assert!(METRICS.contains(&r.metric.as_str()), "{} uses {}", r.id, r.metric);
+            assert!(matches!(r.basis.as_deref(), Some("law") | Some("guidance")), "{} has no basis", r.id);
+            assert!(!r.cite.is_empty(), "{} cites nothing", r.id);
+            assert!(r.i18n.contains_key("en"), "{} has no English text", r.id);
+        }
+        assert!(rulebook("TR").is_some() && rulebook("US-CA").is_some() && rulebook("XX").is_none());
+    }
+
+    #[test]
+    fn a_hot_humid_greenhouse_day_trips_turkish_heat_rules_in_both_languages() {
+        let raw: Vec<RawHour> = (0..24)
+            .map(|h| RawHour { rh: Some(60.0), pm10: Some(30.0), ..raw(h, 8.0, if (11..16).contains(&h) { 36.0 } else { 24.0 }) })
+            .collect();
+        let tr_plan = shift_plan(&raw, "2026-10-24", 7, 17, &tr().localized("tr"));
+        let heat: Vec<&Action> = tr_plan.actions.iter().filter(|a| a.rule.starts_with("heat")).collect();
+        assert_eq!(heat.len(), 1, "{:?}", tr_plan.actions);
+        assert_eq!(clock(&heat[0].time), "11:00");
+        assert_eq!(heat[0].basis.as_deref(), Some("guidance"));
+        let en = shift_plan(&raw, "2026-10-24", 7, 17, &tr().localized("en"));
+        assert_ne!(en.actions[0].text, tr_plan.actions[0].text, "English and Turkish texts differ");
+        assert_eq!(en.actions.len(), tr_plan.actions.len(), "thresholds do not change with the language");
     }
 
     #[test]

@@ -3267,7 +3267,8 @@ pub mod wasm {
     /// the clear window for heavy work, and the BMS signal for the same day.
     ///
     /// Input: `{"hours":[{"time":"2026-10-24T13:00","pm25":80,"temp_c":28}],"date":"2026-10-24",
-    /// "start":7,"end":17}`, optionally `"rulebook":{...}` (California's is the default) and the
+    /// "start":7,"end":17}`, optionally `"rulebook":{...}` or `"jurisdiction":"TR"` (California's is the
+    /// default), `"lang":"tr"`, `"rh"`/`"pm10"` per hour, and the
     /// checks: `"lat","lon","fires":[[lat,lon]],"ground":{time,pm25,stations,nearest,nearest_km}`.
     /// Hours should start a day early so the NowCast has its history. Returns `crew::ShiftPlan`.
     #[wasm_bindgen]
@@ -3279,6 +3280,10 @@ pub mod wasm {
             start: u32,
             end: u32,
             rulebook: Option<crew::Rulebook>,
+            /// An embedded rulebook by code ("US-CA", "TR"); `rulebook` wins when both are given.
+            jurisdiction: Option<String>,
+            /// Language of the action texts, when the rulebook carries it ("tr", "en").
+            lang: Option<String>,
             #[serde(flatten)]
             context: crew::Context,
         }
@@ -3287,9 +3292,30 @@ pub mod wasm {
             Ok(v) => v,
             Err(e) => return serde_json::json!({ "error": e.to_string() }).to_string(),
         };
-        let book = input.rulebook.unwrap_or_else(crew::us_ca);
+        let book = match (input.rulebook, input.jurisdiction.as_deref()) {
+            (Some(b), _) => b,
+            (None, Some(id)) => match crew::rulebook(id) {
+                Some(b) => b,
+                None => return serde_json::json!({ "error": format!("no embedded rulebook {id}") }).to_string(),
+            },
+            (None, None) => crew::us_ca(),
+        };
+        let book = match input.lang.as_deref() {
+            Some(l) => book.localized(l),
+            None => book,
+        };
         let plan = crew::shift_plan_with(&input.hours, &input.date, input.start, input.end, &book, &input.context);
         serde_json::to_string(&plan).unwrap_or_default()
+    }
+
+    /// An embedded rulebook as JSON (`"US-CA"`, `"TR"`), localized when `lang` is not empty, so a page
+    /// can print the rules and their sources from the same data the plan runs on.
+    #[wasm_bindgen]
+    pub fn wasm_rulebook(id: &str, lang: &str) -> String {
+        match crew::rulebook(id) {
+            Some(b) => serde_json::to_string(&if lang.is_empty() { b } else { b.localized(lang) }).unwrap_or_default(),
+            None => serde_json::json!({ "error": format!("no embedded rulebook {id}") }).to_string(),
+        }
     }
 
     /// Classify what a PM10/PM2.5 ratio is telling you — dust, combustion, mixed traffic.

@@ -1,0 +1,121 @@
+{
+  "jurisdiction": "TR",
+  "name": "Türkiye",
+  "lang": "tr",
+  "rules": [
+    {
+      "id": "heat-danger",
+      "group": "heat",
+      "metric": "heat_index_c",
+      "gte": 39.4,
+      "basis": "guidance",
+      "action": "Hissedilen {value}°C: ağır işi 10:00–16:00 dışına alın, sık mola verin, gölgede dinlenme ve sürekli içme suyu sağlayın. Baş dönmesi, bulantı ya da bilinç bulanıklığı olan kişiyi hemen gölgeye alın, 112'yi arayın.",
+      "i18n": { "en": "Heat index {value}°C: move heavy work outside 10:00–16:00, frequent breaks, shaded rest and constant drinking water. Anyone dizzy, nauseous or confused goes into the shade at once; call 112." },
+      "cite": "Sağlık Bakanlığı, Aşırı Sıcakların Sağlık Üzerine Etkileri (2026); eşik: NWS hissedilen sıcaklık 'Tehlike' (103°F)"
+    },
+    {
+      "id": "heat-replan",
+      "group": "heat",
+      "metric": "heat_index_c",
+      "gte": 32.2,
+      "basis": "guidance",
+      "action": "Hissedilen {value}°C: çalışma ve dinlenme sürelerini sıcaklık ve neme göre yeniden planlayın, gölgelik ve su hazır olsun, ekibe sıcak çarpması belirtilerini hatırlatın.",
+      "i18n": { "en": "Heat index {value}°C: replan work and rest times for the heat and humidity, have shade and water ready, remind the crew of heat-illness symptoms." },
+      "cite": "Sağlık Bakanlığı, Aşırı Sıcakların Sağlık Üzerine Etkileri (2026); eşik: NWS 'Aşırı dikkat' (90°F)"
+    },
+    {
+      "id": "heat-water",
+      "group": "heat",
+      "metric": "heat_index_c",
+      "gte": 26.7,
+      "basis": "guidance",
+      "action": "Hissedilen {value}°C: su ve gölge erişilebilir olsun.",
+      "i18n": { "en": "Heat index {value}°C: water and shade within reach." },
+      "cite": "Sağlık Bakanlığı, Aşırı Sıcakların Sağlık Üzerine Etkileri (2026); eşik: NWS 'Dikkat' (80°F)"
+    },
+    {
+      "id": "pm10-tehlikeli",
+      "group": "dust",
+      "metric": "pm10_24h_ugm3",
+      "gte": 521,
+      "basis": "guidance",
+      "action": "PM10 24 saatlik ortalama {value} µg/m³, indeks 'Tehlikeli': açık havada ağır işi durdurun, işi kapalı ve filtreli bir alana taşıyın.",
+      "i18n": { "en": "PM10 24-hour mean {value} µg/m³, index 'Hazardous': stop heavy outdoor work, move it to a closed, filtered space." },
+      "cite": "Ulusal Hava Kalitesi İndeksi, 'Tehlikeli' bandı (PM10 > 520); öneri metni: Air Signal"
+    },
+    {
+      "id": "pm10-kotu",
+      "group": "dust",
+      "metric": "pm10_24h_ugm3",
+      "gte": 401,
+      "basis": "guidance",
+      "action": "PM10 24 saatlik ortalama {value} µg/m³, indeks 'Kötü': ağır işi kısaltın, FFP2 maske dağıtın, astımı ya da kalp hastalığı olanları içeride çalıştırın.",
+      "i18n": { "en": "PM10 24-hour mean {value} µg/m³, index 'Bad': shorten heavy work, hand out FFP2 masks, keep workers with asthma or heart disease indoors." },
+      "cite": "Ulusal Hava Kalitesi İndeksi, 'Kötü' bandı (PM10 401–520); öneri metni: Air Signal"
+    },
+    {
+      "id": "pm10-sagliksiz",
+      "group": "dust",
+      "metric": "pm10_24h_ugm3",
+      "gte": 261,
+      "basis": "guidance",
+      "action": "PM10 24 saatlik ortalama {value} µg/m³, indeks 'Sağlıksız': ağır işe ara verin, maske isteyene FFP2 verin, solunum ya da kalp hastalığı olanı içeri alın.",
+      "i18n": { "en": "PM10 24-hour mean {value} µg/m³, index 'Unhealthy': break up heavy work, FFP2 for whoever asks, anyone with lung or heart disease goes indoors." },
+      "cite": "Ulusal Hava Kalitesi İndeksi, 'Sağlıksız' bandı (PM10 261–400); öneri metni: Air Signal"
+    },
+    {
+      "id": "pm10-hassas",
+      "group": "dust",
+      "metric": "pm10_24h_ugm3",
+      "gte": 101,
+      "basis": "guidance",
+      "action": "PM10 24 saatlik ortalama {value} µg/m³, indeks 'Hassas': astımı, KOAH'ı ya da kalp hastalığı olan, hamile ya da yaşlı çalışanlar ağır işten uzak dursun.",
+      "i18n": { "en": "PM10 24-hour mean {value} µg/m³, index 'Sensitive': workers with asthma, COPD or heart disease, pregnant or older workers stay off heavy work." },
+      "cite": "Ulusal Hava Kalitesi İndeksi, 'Hassas' bandı (PM10 101–260); öneri metni: Air Signal"
+    },
+    {
+      "id": "pm10-limit",
+      "group": "dust",
+      "metric": "pm10_24h_ugm3",
+      "gte": 50.1,
+      "basis": "law",
+      "action": "PM10 24 saatlik ortalama {value} µg/m³, yasal sınır değer olan 50'nin üstünde. Bu sınır hava kalitesi yönetimi içindir, işverene ayrı bir yükümlülük getirmez; tozlu işleri gün içinde havanın temiz saatlerine kaydırın.",
+      "i18n": { "en": "PM10 24-hour mean {value} µg/m³, above the legal limit value of 50. The limit binds air quality management, not the employer; move dusty work to the cleaner hours of the day." },
+      "cite": "Hava Kalitesi Değerlendirme ve Yönetimi Yönetmeliği: PM10 24 saat 50 µg/m³ (01.01.2019'dan beri)"
+    },
+    {
+      "id": "smoke-hazardous",
+      "group": "smoke",
+      "metric": "pm25_nowcast_ugm3",
+      "gte": 250.5,
+      "basis": "guidance",
+      "action": "PM2.5 {value} µg/m³ (yangın dumanı düzeyi): açık havada işi durdurun, ekibi kapıları ve pencereleri kapalı bir yere alın. Bu yoğunlukta maske de yetmez.",
+      "i18n": { "en": "PM2.5 {value} µg/m³ (wildfire smoke level): stop outdoor work, take the crew indoors with doors and windows shut. Masks are not enough at this density." },
+      "cite": "Türkiye'de PM2.5 sınırı yok; eşik ABD EPA AQI 301. Maske uyarısı: TTB, orman yangınlarından kaynaklanan hava kirliliği"
+    },
+    {
+      "id": "smoke-ffp2",
+      "group": "smoke",
+      "metric": "pm25_nowcast_ugm3",
+      "gte": 55.5,
+      "basis": "guidance",
+      "action": "PM2.5 {value} µg/m³ (ABD AQI {aqi}): duman ya da toz var. Ağır işi azaltın, FFP2 maske dağıtın, nefes darlığı olanı içeri alın.",
+      "i18n": { "en": "PM2.5 {value} µg/m³ (US AQI {aqi}): smoke or dust. Cut heavy work, hand out FFP2 masks, anyone short of breath goes indoors." },
+      "cite": "Türkiye'de PM2.5 sınırı yok; eşik ABD EPA AQI 151 ('Sağlıksız')"
+    }
+  ],
+  "clear_text": "Ağır iş için temiz saatler: {first}–{last}",
+  "clear_i18n": { "en": "Heavy work in clear hours: {first}–{last}" },
+  "sources": [
+    { "id": "6331", "basis": "law", "title": "6331 sayılı İş Sağlığı ve Güvenliği Kanunu, md. 4, 10, 13", "url": "https://www.mevzuat.gov.tr/mevzuatmetin/1.5.6331.pdf", "note": "İşverenin genel yükümlülüğü ve risk değerlendirmesi; ciddi ve yakın tehlikede çalışmaktan kaçınma hakkı (md. 13). Sıcaklık için sayısal sınır yok. Çalışanı olmayan kendi hesabına çalışanları kapsamaz (md. 2)" },
+    { "id": "yapi", "basis": "law", "title": "Yapı İşlerinde İş Sağlığı ve Güvenliği Yönetmeliği, Ek-4", "url": "https://rayp.adalet.gov.tr/resimler/275/dosya/yapi-islerinde-is-sagligi-ve-guvenligi-yonetmeligi04-12-202511-05-am.pdf", "note": "Açık havada çalışanlar olumsuz hava koşullarından korunur; sıcaklık ya da rüzgâr için sayı vermez" },
+    { "id": "isyeri", "basis": "law", "title": "İşyeri Bina ve Eklentilerinde Alınacak Sağlık ve Güvenlik Önlemlerine İlişkin Yönetmelik, Ek-1 md. 19-20", "url": "https://rayp.adalet.gov.tr/resimler/275/dosya/isyeri-bina-ve-eklentilerinde-alinacak-saglik-ve-guvenlik-onlemlerine-iliskin-yonetmelik04-12-202510-47-am.pdf", "note": "Sıcaklık işe ve harcanan güce uygun olmalı; WBGT (TS EN 27243) kullanılabilir, zorunlu değil. Şantiyeleri ve binadan uzak tarım arazisini kapsamaz" },
+    { "id": "saglik", "basis": "guidance", "title": "Sağlık Bakanlığı, Aşırı Sıcakların Sağlık Üzerine Etkileri ve Alınması Gereken Önlemler (2026)", "url": "https://hayrabolu.meb.gov.tr/meb_iys_dosyalar/2026_09/6a97d51e21a85891179614_A%C5%9F%C4%B1r%C4%B1_S%C4%B1caklar%C4%B1n_Sa%C4%9Fl%C4%B1k_%C3%9Czerine_Etkileri_veAl%C4%B1nmas%C4%B1_Gereken_%C3%96nlemler.pdf", "note": "Tarım, inşaat ve yol işçileri risk grubu; 10:00-16:00 arasında zorunlu olmadıkça dışarı çıkılmaması; çalışma-dinlenme sürelerinin yeniden planlanması, gölge ve su" },
+    { "id": "nws", "basis": "guidance", "title": "ABD Ulusal Hava Servisi, hissedilen sıcaklık (heat index) formülü ve kategorileri", "url": "https://www.wpc.ncep.noaa.gov/html/heatindex_equation.shtml", "note": "MGM'nin hissedilen sıcaklık tablosunun kategori sınırları yayımlanmış bir metinde bulunamadı; sayılar bu yüzden NWS'ten" },
+    { "id": "hkdyy", "basis": "law", "title": "Hava Kalitesi Değerlendirme ve Yönetimi Yönetmeliği; ÇŞİDB Nisan 2026 bülteni", "url": "https://webdosya.csb.gov.tr/v2/ced/2026/06/BultenRaporu_2026_Nisan-20260608133454.pdf", "note": "PM10 24 saat 50 µg/m³ (yılda en fazla 35 aşım), yıllık 40 µg/m³. PM2.5 için ulusal sınır değer yok" },
+    { "id": "hki", "basis": "guidance", "title": "Ulusal Hava Kalitesi İndeksi bantları (e-Devlet, Ulusal Hava Kalite İzleme Ağı)", "url": "https://www.turkiye.gov.tr/cevre-ve-sehircilik-ulusal-hava-kalite-izleme-agi", "note": "İyi, Orta, Hassas, Sağlıksız, Kötü, Tehlikeli. PM10 kırılma noktaları (50/100/260/400/520) ikincil kaynaktan: Environmental Systems Research 2023, tablo 6. Bakanlığın bant başına sağlık önerisi metni bulunamadı; öneri metinleri Air Signal'e ait" },
+    { "id": "ttb", "basis": "guidance", "title": "Türk Tabipleri Birliği, orman yangınlarından kaynaklanan hava kirliliğinin sağlık etkileri", "url": "https://www.ttb.org.tr/userfiles/files/orman_yanginlarindan_kaynaklanan_hava_kirliliginin_saglik_etkileri.pdf", "note": "Kapalı alanda, pencereler kapalı kalmak; yoğun dumanda N95 korumasının çok azaldığı uyarısı. Devlet kurumu değil" },
+    { "id": "fao", "basis": "guidance", "title": "FAO, Guidelines on Good Practice for Ground Application of Pesticides (2001), Tablo 1", "url": "https://www.fao.org/3/y2767e/y2767e.pdf", "note": "İlaçlama penceresi: 3-7 km/sa ideal, 3 km/sa altı ve 10 km/sa üstü ilaçlama yok. Bağlayıcı olan ürün etiketidir (Bitki Koruma Ürünlerinin Uygulanması ve Denetimine İlişkin Yönetmelik, RG 13.12.2025)" }
+  ],
+  "note": "Türkiye'de açık havada çalışma için sayısal bir sıcaklık sınırı ya da zorunlu çalışma-dinlenme tablosu bulunamadı (Kasım 2026). Sıcaklık kuralları bu yüzden öneri olarak işaretli. Bağlayıcı tek sayı PM10 sınır değeri; o da hava kalitesi yönetimine konmuş bir sınır, işverene doğrudan yükümlülük değil. Valilik kararları ile bağlayıcı hale gelebilir ama ile özeldir: Antalya Valiliği'nin 10 Haziran 2024 tarihli 11:00-16:00 çağrısı bir rica idi, yasak değil."
+}
