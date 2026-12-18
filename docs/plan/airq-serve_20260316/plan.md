@@ -108,13 +108,13 @@ Phone-first HTML dashboard served by Axum.
 
 ### Tasks
 - [x] Task 5.1: Update `CLAUDE.md` — serve command, db schema, architecture
-- [ ] Task 5.2: Update `README.md` — serve section with examples
-- [ ] Task 5.3: Update `skills/airq/SKILL.md` — serve command docs
+- [x] Task 5.2: Update `README.md` — serve section with examples (README.md:68-106, checked 2026-12-18)
+- [x] Task 5.3: Update `skills/airq/SKILL.md` — serve command docs (SKILL.md:114-133)
 - [x] Task 5.4: `cargo clippy --workspace` clean, all tests pass
 
 ### Verification
-- [ ] CLAUDE.md documents serve command
-- [ ] README has serve quick-start
+- [x] CLAUDE.md documents serve command (CLAUDE.md:39, 58-60)
+- [x] README has serve quick-start (README.md:68)
 - [ ] `cargo test --workspace` all pass
 - [ ] `cargo clippy --workspace` clean
 

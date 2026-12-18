@@ -3,7 +3,7 @@
 **Track ID:** signal-matrix_20260316
 **Spec:** [spec.md](./spec.md)
 **Created:** 2026-03-16
-**Status:** [ ] Not Started
+**Status:** [~] Core built (phases 2-3, 4.1, 5.1, 5.3-5.4 checked against code 2026-12-18 by run-loop#68); left: WASM rebuild and air-signal TS (4.2-4.4), the 500 KB file target, air-signal CLAUDE.md
 
 ## Overview
 
@@ -61,42 +61,42 @@ Macro-driven `SignalMatrix` в `airq-core` — по паттерну `define_sco
 Аналитика на матрице — по аналогии с video-analyzer `score_all(&Weights)`.
 
 ### Tasks
-- [ ] Task 2.1: `deltas(&self, window_hours: usize) -> Option<[f64; N_SIGNALS]>`
+- [x] Task 2.1: `deltas(&self, window_hours: usize) -> Option<[f64; N_SIGNALS]>` (checked 2026-12-18: matrix.rs:348)
   - Разница last row vs row at t-window. NaN если window > len.
-- [ ] Task 2.2: `trends(&self, window_hours: usize) -> [f64; N_SIGNALS]`
+- [x] Task 2.2: `trends(&self, window_hours: usize) -> [f64; N_SIGNALS]` (checked 2026-12-18: matrix.rs:364)
   - OLS slope per column. Clamped [-1, 1].
   - Helper: `fn ols_slope(values: &[f64]) -> f64`
-- [ ] Task 2.3: `summary(&self) -> MatrixSummary` — per-column min/max/mean/std
+- [x] Task 2.3: `summary(&self) -> MatrixSummary` — per-column min/max/mean/std (checked 2026-12-18: matrix.rs:382)
   - Аналог video-analyzer `usable_mean_std()` (исключая missing data)
-- [ ] Task 2.4: `to_ml_vector(&self) -> MlVector`
+- [x] Task 2.4: `to_ml_vector(&self) -> MlVector` (checked 2026-12-18: matrix.rs:422)
   - `features: [f64; 35]` = [11 current/100] + [11 delta_24h/100] + [11 trend_7d clamped] + [sensor_count/50] + [front_flag]
   - `names: [&str; 35]` — generated from `SIGNAL_NAMES` + suffixes
   - `comfort: f64` — weighted dot product (как video-analyzer `score_all`)
   - `label: &str` — classification
-- [ ] Task 2.5: `weighted_score(&self) -> f64` — vectorized dot product `row.scores * SIGNAL_WEIGHTS`
+- [x] Task 2.5: `weighted_score(&self) -> f64` — vectorized dot product `row.scores * SIGNAL_WEIGHTS` (checked 2026-12-18: matrix.rs:113)
   - Единая точка расчёта comfort score, заменяет `calculate_signal_comfort`
-- [ ] Task 2.6: 10+ тестов: deltas, trends (linear data → known slope), summary, ML vector dim=35, weighted score matches old comfort
+- [x] Task 2.6: 10+ тестов: deltas, trends (linear data → known slope), summary, ML vector dim=35, weighted score matches old comfort (checked 2026-12-18: tests matrix.rs:696-790)
 
 ### Verification
-- [ ] `MlVector.features.len() == 35`
-- [ ] `weighted_score` даёт те же результаты что `calculate_signal_comfort` (backward compat test)
+- [x] `MlVector.features.len() == 35` (checked 2026-12-18: test_ml_vector_dimensions matrix.rs:766)
+- [x] `weighted_score` даёт те же результаты что `calculate_signal_comfort` (backward compat test) (checked 2026-12-18: test_weighted_score_matches_comfort matrix.rs:890; old fn removed)
 
 ## Phase 3: Storage (bincode per city)
 
 ### Tasks
-- [ ] Task 3.1: Добавить `bincode = { version = "2", optional = true }` в Cargo.toml, feature `storage`
-- [ ] Task 3.2: `save(path: &Path) -> Result<()>`, `load(path: &Path) -> Result<SignalMatrix>` — bincode
-- [ ] Task 3.3: `append_and_save(path, ts, row)` — load → push → save
-- [ ] Task 3.4: `compact(&mut self, max_rows: usize)` — trim oldest, keep last N
-- [ ] Task 3.5: 5+ тестов: save/load roundtrip, append, compact, corrupt file → error
+- [x] Task 3.1: Добавить `bincode = { version = "2", optional = true }` в Cargo.toml, feature `storage` (checked 2026-12-18: Cargo.toml feature storage)
+- [x] Task 3.2: `save(path: &Path) -> Result<()>`, `load(path: &Path) -> Result<SignalMatrix>` — bincode (checked 2026-12-18: matrix.rs:478-490)
+- [x] Task 3.3: `append_and_save(path, ts, row)` — load → push → save (checked 2026-12-18: matrix.rs:493)
+- [x] Task 3.4: `compact(&mut self, max_rows: usize)` — trim oldest, keep last N (checked 2026-12-18: matrix.rs:248)
+- [x] Task 3.5: 5+ тестов: save/load roundtrip, append, compact, corrupt file → error (checked 2026-12-18: tests matrix.rs:793-889)
 
 ### Verification
-- [ ] 8760 rows roundtrip: data identical, file < 500KB
+- [ ] 8760 rows roundtrip: data identical, file < 500KB (2026-12-18: test_save_file_size asserts < 1.2 MB, so the 500 KB target is not met as written)
 
 ## Phase 4: WASM Bindings
 
 ### Tasks
-- [ ] Task 4.1: WASM functions в `wasm` module:
+- [x] Task 4.1: WASM functions в `wasm` module: (checked 2026-12-18: lib.rs:3520-3587)
   - `wasm_matrix_push(matrix_json, ts, row_json) -> String` — append + return updated
   - `wasm_matrix_latest(json) -> String` — SignalComfort JSON
   - `wasm_matrix_slice(json, hours) -> String` — sub-matrix
@@ -115,11 +115,11 @@ Macro-driven `SignalMatrix` в `airq-core` — по паттерну `define_sco
 ## Phase 5: Docs & Cleanup
 
 ### Tasks
-- [ ] Task 5.1: Update `airq/CLAUDE.md` — matrix module, storage feature, macro pattern
+- [x] Task 5.1: Update `airq/CLAUDE.md` — matrix module, storage feature, macro pattern (checked 2026-12-18: CLAUDE.md:21,79)
 - [ ] Task 5.2: Update `air-signal/CLAUDE.md` — matrix WASM integration
-- [ ] Task 5.3: Migrate existing `signal::SignalComfort` → delegate to matrix `weighted_score`
+- [x] Task 5.3: Migrate existing `signal::SignalComfort` → delegate to matrix `weighted_score` (checked 2026-12-18: SignalComfort::from_row lib.rs:2946)
   - Keep `SignalComfort` struct (backward compat), but internal calc goes through matrix
-- [ ] Task 5.4: Remove dead code — old `signal::calculate_signal_comfort`, duplicated weight constants
+- [x] Task 5.4: Remove dead code — old `signal::calculate_signal_comfort`, duplicated weight constants (checked 2026-12-18: no calculate_signal_comfort left in the repo)
 
 ### Verification
 - [ ] CLAUDE.md up to date
