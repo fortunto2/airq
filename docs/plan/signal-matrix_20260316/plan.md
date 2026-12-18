@@ -124,11 +124,11 @@ Macro-driven `SignalMatrix` в `airq-core` — по паттерну `define_sco
 ### Verification
 - [ ] CLAUDE.md up to date
 - [ ] `cargo clippy` clean
-- [ ] All tests pass (46 old + ~27 new)
+- [x] All tests pass (46 old + ~27 new) (2026-12-18: cargo test --workspace, 152 passed, default features)
 
 ## Final Verification
 - [ ] All acceptance criteria from spec met
-- [ ] 70+ tests pass
+- [x] 70+ tests pass (2026-12-18: cargo test --workspace, 152 passed, default features)
 - [ ] Clippy + cargo check clean
 - [ ] WASM build < 250KB
 - [ ] Adding new signal column = 1 line in macro + 1 normalize fn

@@ -115,7 +115,7 @@ Phone-first HTML dashboard served by Axum.
 ### Verification
 - [x] CLAUDE.md documents serve command (CLAUDE.md:39, 58-60)
 - [x] README has serve quick-start (README.md:68)
-- [ ] `cargo test --workspace` all pass
+- [x] `cargo test --workspace` all pass (2026-12-18: cargo test --workspace, 152 passed, default features)
 - [ ] `cargo clippy --workspace` clean
 
 ## Final Verification
