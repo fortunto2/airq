@@ -3271,6 +3271,9 @@ pub mod wasm {
     /// "start":7,"end":17}`, optionally `"rulebook":{...}` or `"jurisdiction":"TR"` (California's is the
     /// default), `"lang":"tr"`, `"rh"`/`"pm10"` per hour, and the
     /// checks: `"lat","lon","fires":[[lat,lon]],"ground":{time,pm25,stations,nearest,nearest_km}`.
+    /// `"held":true` on an hour whose pm25 is a monitor's last reading and not a forecast;
+    /// `"skipped":["2026-03-08T02:00"]` for local hours the clock jumped over,
+    /// `"repeated":["2026-11-01T01:00"]` for those it went back over (such an hour can warn and is never called clear).
     /// Hours should start a day early so the NowCast has its history. Returns `crew::ShiftPlan`.
     #[wasm_bindgen]
     pub fn wasm_crew_plan(json: &str) -> String {
