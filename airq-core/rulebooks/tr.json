@@ -106,6 +106,8 @@
   ],
   "clear_text": "Ağır iş için temiz saatler: {first}–{last}",
   "clear_i18n": { "en": "Heavy work in clear hours: {first}–{last}" },
+  "gap_text": "Tahmin eksik {first}–{last}: bu saatler bilinmiyor, temiz sayılmaz. Ağır işten önce sahada ölçün.",
+  "gap_i18n": { "en": "Forecast incomplete {first}–{last}: unknown, not clear. Measure on site before heavy work." },
   "sources": [
     { "id": "6331", "basis": "law", "title": "6331 sayılı İş Sağlığı ve Güvenliği Kanunu, md. 4, 10, 13", "url": "https://www.mevzuat.gov.tr/mevzuatmetin/1.5.6331.pdf", "note": "İşverenin genel yükümlülüğü ve risk değerlendirmesi; ciddi ve yakın tehlikede çalışmaktan kaçınma hakkı (md. 13). Sıcaklık için sayısal sınır yok. Çalışanı olmayan kendi hesabına çalışanları kapsamaz (md. 2)" },
     { "id": "yapi", "basis": "law", "title": "Yapı İşlerinde İş Sağlığı ve Güvenliği Yönetmeliği, Ek-4", "url": "https://rayp.adalet.gov.tr/resimler/275/dosya/yapi-islerinde-is-sagligi-ve-guvenligi-yonetmeligi04-12-202511-05-am.pdf", "note": "Açık havada çalışanlar olumsuz hava koşullarından korunur; sıcaklık ya da rüzgâr için sayı vermez" },

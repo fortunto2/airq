@@ -3264,7 +3264,8 @@ pub mod wasm {
     }
 
     /// A crew's shift plan from an hourly forecast: the rulebook's actions at the hour each starts,
-    /// the clear window for heavy work, and the BMS signal for the same day.
+    /// the clear windows for heavy work, the hours the forecast leaves unknown (`no-data`), and the BMS
+    /// signal for the same day.
     ///
     /// Input: `{"hours":[{"time":"2026-10-24T13:00","pm25":80,"temp_c":28}],"date":"2026-10-24",
     /// "start":7,"end":17}`, optionally `"rulebook":{...}` or `"jurisdiction":"TR"` (California's is the

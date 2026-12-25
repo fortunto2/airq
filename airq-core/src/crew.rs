@@ -11,7 +11,7 @@
 //! mean. So the forecast hands in raw hourly PM2.5 and the AQI is made here.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One forecast hour as an upstream gives it. `time` is local ISO, `2026-10-24T13:00`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -62,6 +62,11 @@ pub struct Rulebook {
     pub clear_text: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub clear_i18n: BTreeMap<String, String>,
+    /// The line for hours a rule could not be checked in, same placeholders. English when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_text: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub gap_i18n: BTreeMap<String, String>,
     /// Language the `action` strings are written in; `localized` is a no-op for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
@@ -73,7 +78,7 @@ pub struct Rulebook {
 }
 
 impl Rulebook {
-    /// The same rules with every action (and the clear-window line) in `lang` where the rulebook has
+    /// The same rules with every action (and the clear-window and gap lines) in `lang` where the rulebook has
     /// it, the original wording where it does not. Thresholds never change with the language.
     pub fn localized(&self, lang: &str) -> Rulebook {
         let mut b = self.clone();
@@ -88,6 +93,9 @@ impl Rulebook {
         if let Some(t) = b.clear_i18n.get(lang) {
             b.clear_text = Some(t.clone());
         }
+        if let Some(t) = b.gap_i18n.get(lang) {
+            b.gap_text = Some(t.clone());
+        }
         b.lang = Some(lang.into());
         b
     }
@@ -99,7 +107,7 @@ pub struct Action {
     pub rule: String,
     pub cite: String,
     pub text: String,
-    /// `law` | `guidance`, copied from the rule; absent on the clear-window line.
+    /// `law` | `guidance`, copied from the rule; absent on the `plan` (clear window) and `no-data` lines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basis: Option<String>,
 }
@@ -110,9 +118,12 @@ pub struct BmsSignal {
     pub threshold_aqi: u32,
     /// First hour the NowCast AQI reaches the threshold: close outside-air dampers, recirculate.
     pub recirculate_at: Option<String>,
-    /// First hour after that it drops back below: open them again.
+    /// Start of the day's last clear stretch: from here to midnight every hour has a reading and stays
+    /// below. Someone opens dampers by it, so a lull before smoke returns, or before a gap, is not it.
     pub resume_at: Option<String>,
     pub peak_aqi: Option<u32>,
+    /// Hours of the day with no PM2.5 reading: with any, "never reached" is true only of the others.
+    pub unknown_hours: usize,
     pub reason: String,
 }
 
@@ -339,6 +350,35 @@ fn crossed(h: &Hour, r: &Rule) -> bool {
     h.metrics.get(&r.metric).is_some_and(|v| *v >= r.gte)
 }
 
+/// The hour's own reading behind a metric. An average still has a value in an hour that was not
+/// read: enough to raise an alarm, never enough to call that hour clear.
+fn reading_behind(metric: &str) -> &str {
+    match metric {
+        "us_aqi_pm25" | "pm25_nowcast_ugm3" | "pm25_24h_ugm3" => "pm25_ugm3",
+        "pm10_24h_ugm3" => "pm10_ugm3",
+        m => m,
+    }
+}
+
+/// Whether the hour has the numbers this rule is checked with. Without them the rule is neither
+/// crossed nor kept: the hour is unknown.
+fn checkable(h: &Hour, r: &Rule) -> bool {
+    h.metrics.contains_key(&r.metric) && h.metrics.contains_key(reading_behind(&r.metric))
+}
+
+/// Unbroken runs of the hours `keep` picks, as each run's first and last hour.
+fn runs(hours: &[Hour], keep: impl Fn(&Hour) -> bool) -> Vec<(&Hour, &Hour)> {
+    let mut out: Vec<(&Hour, &Hour)> = Vec::new();
+    for h in hours.iter().filter(|h| keep(h)) {
+        let next = |p: &Hour| hour_of(&p.time).is_some_and(|x| hour_of(&h.time) == Some(x + 1));
+        match out.last_mut() {
+            Some(run) if next(run.1) => run.1 = h,
+            _ => out.push((h, h)),
+        }
+    }
+    out
+}
+
 fn render(r: &Rule, h: &Hour) -> String {
     let v = h.metrics[&r.metric];
     let value = if r.metric.ends_with("ugm3") { format!("{v:.1}") } else { format!("{v:.0}") };
@@ -347,7 +387,9 @@ fn render(r: &Rule, h: &Hour) -> String {
 }
 
 /// For each group, the most severe rule crossed in the shift, at the first hour it is crossed; then
-/// the clear hours (no rule crossed) as the window for heavy work.
+/// every unbroken run of clear hours as a window for heavy work. Clear means every rule was checked
+/// and none crossed. An hour a rule could not be checked in is unknown: it is in no window, and the
+/// plan names it in a `no-data` line, so a plan with no lines at all is a day that was checked.
 pub fn plan(hours: &[Hour], book: &Rulebook) -> Vec<Action> {
     let mut groups: Vec<&str> = Vec::new();
     for r in &book.rules {
@@ -372,24 +414,25 @@ pub fn plan(hours: &[Hour], book: &Rulebook) -> Vec<Action> {
             }
         }
     }
-    let clear: Vec<&str> = hours
-        .iter()
-        .filter(|h| !book.rules.iter().any(|r| crossed(h, r)))
-        .map(|h| clock(&h.time))
-        .collect();
-    if let (false, Some(first), Some(last)) = (out.is_empty(), clear.first(), clear.last()) {
-        out.push(Action {
-            time: hours[0].time.clone(),
-            rule: "plan".into(),
-            cite: String::new(),
-            text: book
-                .clear_text
-                .as_deref()
-                .unwrap_or("Heavy work in clear hours: {first}–{last}")
-                .replace("{first}", first)
-                .replace("{last}", last),
-            basis: None,
-        });
+    let line = |rule: &str, time: &str, text: &str, (first, last): (&Hour, &Hour)| Action {
+        time: time.into(),
+        rule: rule.into(),
+        cite: String::new(),
+        text: text.replace("{first}", clock(&first.time)).replace("{last}", clock(&last.time)),
+        basis: None,
+    };
+    let gap_text = book
+        .gap_text
+        .as_deref()
+        .unwrap_or("Forecast incomplete {first}–{last}: unknown, not clear. Measure on site before heavy work.");
+    let clear_text = book.clear_text.as_deref().unwrap_or("Heavy work in clear hours: {first}–{last}");
+    for gap in runs(hours, |h| book.rules.iter().any(|r| !checkable(h, r))) {
+        out.push(line("no-data", &gap.0.time, gap_text, gap));
+    }
+    if !out.is_empty() {
+        for window in runs(hours, |h| book.rules.iter().all(|r| checkable(h, r) && !crossed(h, r))) {
+            out.push(line("plan", &hours[0].time, clear_text, window));
+        }
     }
     out.sort_by(|a, b| a.time.cmp(&b.time));
     out
@@ -410,12 +453,19 @@ fn peak_aqi(hours: &[Hour]) -> Option<u32> {
 pub fn bms(day: &[Hour], threshold_aqi: u32) -> BmsSignal {
     let aqi = |h: &Hour| h.metrics.get("us_aqi_pm25").map(|v| *v as u32);
     let start = day.iter().position(|h| aqi(h).is_some_and(|a| a >= threshold_aqi));
-    let resume = start.and_then(|s| day[s..].iter().find(|h| aqi(h).is_some_and(|a| a < threshold_aqi)));
+    let read = |h: &Hour| h.metrics.contains_key(reading_behind("us_aqi_pm25"));
+    let below = |h: &Hour| read(h) && aqi(h).is_some_and(|a| a < threshold_aqi);
+    let resume = start.and_then(|_| day.get(day.iter().rposition(|h| !below(h))? + 1));
+    let unread = day.iter().filter(|h| !read(h)).count();
     let peak = peak_aqi(day);
     let reason = match (start, peak) {
         (Some(s), Some(p)) => format!(
             "outdoor PM2.5 NowCast AQI reaches {threshold_aqi} at {}, peak {p}: close outside air, recirculate through MERV 13+",
             clock(&day[s].time)
+        ),
+        (None, Some(p)) if unread > 0 => format!(
+            "outdoor AQI is below {threshold_aqi} in the hours forecast (peak {p}), but {unread} of {} hours have no PM2.5 forecast: check outdoor air in those before ventilating",
+            day.len()
         ),
         (None, Some(p)) => format!("outdoor AQI stays below {threshold_aqi} (peak {p}): normal ventilation"),
         _ => "no PM2.5 forecast".into(),
@@ -425,6 +475,7 @@ pub fn bms(day: &[Hour], threshold_aqi: u32) -> BmsSignal {
         recirculate_at: start.map(|s| day[s].time.clone()),
         resume_at: resume.map(|h| h.time.clone()),
         peak_aqi: peak,
+        unknown_hours: unread,
         reason,
     }
 }
@@ -453,7 +504,7 @@ pub fn fire_note(lat: f64, lon: f64, fires: &[[f64; 2]]) -> Option<FireNote> {
 /// about 08:00 and little about tomorrow afternoon.
 pub fn ground_adjust(raw: &[RawHour], g: &Ground) -> (Vec<RawHour>, Option<GroundNote>) {
     let Some(at) = raw.iter().position(|h| h.time == g.time) else { return (raw.to_vec(), None) };
-    let Some(model) = raw[at].pm25 else { return (raw.to_vec(), None) };
+    let (Some(model), Some(_)) = (raw[at].pm25, reading(g.pm25)) else { return (raw.to_vec(), None) };
     let merged = crate::merge::merge(Some(model), None, Some(g.pm25), None, g.stations);
     // Agreement leaves the forecast alone, so "they agree" on the page means the numbers are the model's.
     let factor = if model > 0.5 && merged.divergence >= AGREE_DIVERGENCE {
@@ -478,7 +529,8 @@ pub fn ground_adjust(raw: &[RawHour], g: &Ground) -> (Vec<RawHour>, Option<Groun
     (out, Some(note))
 }
 
-fn confidence(fire: Option<FireNote>, ground: Option<GroundNote>) -> Confidence {
+/// `given` is the monitor the caller sent, `ground` what came of comparing it with the forecast.
+fn confidence(fire: Option<FireNote>, given: Option<&Ground>, ground: Option<GroundNote>) -> Confidence {
     let mut notes = Vec::new();
     if let Some(f) = fire.as_ref().filter(|f| f.nearest_km <= FIRE_WARN_KM) {
         notes.push(format!(
@@ -506,11 +558,57 @@ fn confidence(fire: Option<FireNote>, ground: Option<GroundNote>) -> Confidence 
             if agree { "sensor-confirmed" } else { "model-adjusted" }
         }
         None => {
-            notes.push("No ground monitor within 25 km to check the model against.".into());
+            notes.push(match given {
+                Some(g) if reading(g.pm25).is_some() => format!(
+                    "{} monitor {}, {:.0} km away, read {:.1} µg/m³ at {}, but the forecast has no value for that hour: the two were not compared.",
+                    g.source.as_deref().unwrap_or("AirNow"),
+                    g.nearest,
+                    g.nearest_km,
+                    g.pm25,
+                    clock(&g.time)
+                ),
+                Some(g) => format!("Monitor {} sent no usable reading: the forecast is unchecked.", g.nearest),
+                None => "No ground monitor within 25 km to check the model against.".into(),
+            });
             "model-only"
         }
     };
     Confidence { level, fire, ground, notes }
+}
+
+/// A concentration, unless it is a missing-value code: monitors drift a little below zero in clean
+/// air, but -999 is "no data", and clamped to zero it would read as the cleanest hour of the day.
+fn reading(ugm3: f64) -> Option<f64> {
+    (ugm3.is_finite() && ugm3 > -10.0).then_some(ugm3)
+}
+
+/// The forecast in time order with a row for every hour of every day it touches and of `date`: an
+/// hour the upstream left out, or filled with a missing-value code, becomes a row with no value.
+/// Averages and corrections count rows as hours, so without this a gap would close up unseen.
+fn every_hour(raw: &[RawHour], date: &str) -> Vec<RawHour> {
+    let mut out: Vec<RawHour> = raw
+        .iter()
+        .map(|h| RawHour {
+            time: h.time.clone(),
+            pm25: h.pm25.and_then(reading),
+            pm10: h.pm10.and_then(reading),
+            // Colder than any place on Earth, or a negative humidity, is a code and not weather.
+            temp_c: h.temp_c.filter(|c| c.is_finite() && *c > -90.0),
+            rh: h.rh.filter(|r| r.is_finite() && *r >= 0.0),
+        })
+        .collect();
+    let have: BTreeSet<&str> = raw.iter().filter_map(|h| h.time.get(..13)).collect();
+    let days: BTreeSet<&str> = raw.iter().filter_map(|h| h.time.get(..10)).chain([date]).collect();
+    for day in days {
+        for hour in 0..24 {
+            let at = format!("{day}T{hour:02}");
+            if !have.contains(at.as_str()) {
+                out.push(RawHour { time: format!("{at}:00"), pm25: None, temp_c: None, rh: None, pm10: None });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.time.cmp(&b.time));
+    out
 }
 
 /// The whole answer for one day and shift. `raw` should start a day early so the first shift hour
@@ -521,9 +619,10 @@ pub fn shift_plan(raw: &[RawHour], date: &str, start: u32, end: u32, book: &Rule
 
 /// `shift_plan`, checked against satellite fires and a ground monitor first.
 pub fn shift_plan_with(raw: &[RawHour], date: &str, start: u32, end: u32, book: &Rulebook, ctx: &Context) -> ShiftPlan {
+    let raw = every_hour(raw, date);
     let (raw, ground) = match &ctx.ground {
-        Some(g) => ground_adjust(raw, g),
-        None => (raw.to_vec(), None),
+        Some(g) => ground_adjust(&raw, g),
+        None => (raw, None),
     };
     let fire = match (ctx.lat, ctx.lon) {
         (Some(lat), Some(lon)) => fire_note(lat, lon, &ctx.fires),
@@ -543,7 +642,7 @@ pub fn shift_plan_with(raw: &[RawHour], date: &str, start: u32, end: u32, book: 
         peak_temp_f: shift.iter().filter_map(|h| h.metrics.get("temp_f").copied()).reduce(f64::max),
         bms: bms(&day, 101),
         hours: shift,
-        confidence: confidence(fire, ground),
+        confidence: confidence(fire, ctx.ground.as_ref(), ground),
     }
 }
 
@@ -635,7 +734,7 @@ mod tests {
         assert!((out[6].pm25.unwrap() - 59.9).abs() < 0.2);
         // 12 h later the correction is down to 1 + 2/e.
         assert!((out[18].pm25.unwrap() - 20.0 * (1.0 + 2.0 / std::f64::consts::E)).abs() < 0.3);
-        let c = confidence(None, Some(note));
+        let c = confidence(None, None, Some(note));
         assert_eq!(c.level, "model-adjusted");
     }
 
@@ -652,8 +751,8 @@ mod tests {
         let raw: Vec<RawHour> = (0..24).map(|h| raw(h, 20.0, 18.0)).collect();
         let (out, note) = ground_adjust(&raw, &ground("2026-10-24T06:00", 26.0));
         assert_eq!(out[6].pm25, Some(20.0));
-        assert_eq!(confidence(None, note).level, "sensor-confirmed");
-        assert_eq!(confidence(None, None).level, "model-only");
+        assert_eq!(confidence(None, None, note).level, "sensor-confirmed");
+        assert_eq!(confidence(None, None, None).level, "model-only");
     }
 
     #[test]
@@ -674,7 +773,7 @@ mod tests {
         assert!((f.nearest_km - 33.4).abs() < 0.5, "{f:?}");
         assert_eq!((f.direction, f.within_50km), ("N", 1));
         assert!(f.bearing_deg <= 1.0 || f.bearing_deg >= 359.0, "{f:?}");
-        let c = confidence(Some(f), None);
+        let c = confidence(Some(f), None, None);
         assert!(c.notes[0].starts_with("Active fire 33 km N"), "{}", c.notes[0]);
         assert!(fire_note(36.75, -119.77, &[]).is_none());
     }
@@ -737,5 +836,142 @@ mod tests {
         assert!(p.actions.is_empty());
         assert_eq!(p.bms.recirculate_at, None);
         assert!(p.bms.reason.contains("normal ventilation"));
+    }
+
+    /// A 07–17 shift on a cool day, `pm25` by hour; `None` is an hour the upstream had no value for.
+    fn smoke_day(pm25: impl Fn(u32) -> Option<f64>) -> Vec<RawHour> {
+        (0..24).map(|h| RawHour { pm25: pm25(h), ..raw(h, 0.0, 20.0) }).collect()
+    }
+
+    fn lines(p: &ShiftPlan) -> Vec<(&str, &str)> {
+        p.actions.iter().map(|a| (a.rule.as_str(), a.text.as_str())).collect()
+    }
+
+    const GAP: &str = "unknown, not clear. Measure on site before heavy work.";
+
+    #[test]
+    fn a_gap_splits_the_clear_window_and_is_named() {
+        let day = smoke_day(|h| if (10..13).contains(&h) { None } else { Some(5.0) });
+        let p = shift_plan(&day, "2026-10-24", 7, 17, &us_ca());
+        // 13:00 has a reading, but the two hours before it have none, so it has no NowCast either.
+        assert_eq!(
+            lines(&p),
+            vec![
+                ("plan", "Heavy work in clear hours: 07:00–09:00"),
+                ("plan", "Heavy work in clear hours: 14:00–16:00"),
+                ("no-data", format!("Forecast incomplete 10:00–13:00: {GAP}").as_str()),
+            ]
+        );
+        assert_eq!(clock(&p.actions[2].time), "10:00");
+    }
+
+    #[test]
+    fn one_missing_hour_is_unknown_though_the_nowcast_carries_over_it() {
+        let day = smoke_day(|h| (h != 10).then_some(5.0));
+        let p = shift_plan(&day, "2026-10-24", 7, 17, &us_ca());
+        assert!(p.hours[3].metrics.contains_key("pm25_nowcast_ugm3"));
+        assert_eq!(lines(&p)[2], ("no-data", format!("Forecast incomplete 10:00–10:00: {GAP}").as_str()));
+        assert_eq!(lines(&p)[0].1, "Heavy work in clear hours: 07:00–09:00");
+    }
+
+    #[test]
+    fn hours_the_upstream_left_out_are_a_gap_too() {
+        let mut day = smoke_day(|_| Some(5.0));
+        day.retain(|h| !(10..13).contains(&hour_of(&h.time).unwrap()));
+        let left_out = shift_plan(&day, "2026-10-24", 7, 17, &us_ca());
+        let null = shift_plan(&smoke_day(|h| (!(10..13).contains(&h)).then_some(5.0)), "2026-10-24", 7, 17, &us_ca());
+        assert_eq!(left_out.hours.len(), 10);
+        // The temperature is missing as well, which changes no window: 13:00 is still without a NowCast.
+        assert_eq!(left_out.actions, null.actions);
+    }
+
+    #[test]
+    fn a_day_the_forecast_does_not_reach_is_not_a_normal_shift() {
+        for day in [vec![], smoke_day(|_| None)] {
+            let p = shift_plan(&day, "2026-10-24", 7, 17, &us_ca());
+            assert_eq!(lines(&p), vec![("no-data", format!("Forecast incomplete 07:00–16:00: {GAP}").as_str())]);
+            assert_eq!(p.bms.reason, "no PM2.5 forecast");
+        }
+    }
+
+    #[test]
+    fn smoke_in_the_middle_of_the_shift_is_not_inside_a_clear_window() {
+        let day = smoke_day(|h| Some(if (10..12).contains(&h) { 200.0 } else { 2.0 }));
+        let p = shift_plan(&day, "2026-10-24", 7, 17, &us_ca());
+        let smoky: Vec<&str> =
+            p.hours.iter().filter(|h| h.metrics["pm25_nowcast_ugm3"] >= 55.5).map(|h| clock(&h.time)).collect();
+        // NowCast at w = 0.5: 101 at 10:00, 150 at 11:00, then 76, 39: the smoke rule holds 10–12.
+        assert_eq!(smoky, ["10:00", "11:00", "12:00"]);
+        let windows: Vec<&str> = p.actions.iter().filter(|a| a.rule == "plan").map(|a| a.text.as_str()).collect();
+        assert_eq!(windows, ["Heavy work in clear hours: 07:00–09:00", "Heavy work in clear hours: 13:00–16:00"]);
+        assert!(p.actions.iter().all(|a| a.rule != "no-data"));
+    }
+
+    #[test]
+    fn missing_temperature_is_unknown_heat() {
+        let mut day = smoke_day(|_| Some(5.0));
+        day[15].temp_c = None;
+        let p = shift_plan(&day, "2026-10-24", 7, 17, &us_ca());
+        assert_eq!(lines(&p).last().unwrap().1, format!("Forecast incomplete 15:00–15:00: {GAP}"));
+    }
+
+    #[test]
+    fn missing_value_codes_are_gaps_and_not_clean_air() {
+        let mut day = smoke_day(|h| Some(if h == 10 { -999.0 } else { 5.0 }));
+        day[14].temp_c = Some(-9999.0);
+        let p = shift_plan(&day, "2026-10-24", 7, 17, &us_ca());
+        let gaps: Vec<&str> = p.actions.iter().filter(|a| a.rule == "no-data").map(|a| clock(&a.time)).collect();
+        assert_eq!(gaps, ["10:00", "14:00"]);
+        // A monitor's drift around zero is still a reading.
+        assert!(shift_plan(&smoke_day(|_| Some(-0.4)), "2026-10-24", 7, 17, &us_ca()).actions.is_empty());
+    }
+
+    #[test]
+    fn the_gap_line_follows_the_language() {
+        let p = |lang| shift_plan(&[], "2026-10-24", 7, 17, &tr().localized(lang)).actions[0].text.clone();
+        assert!(p("tr").contains("07:00–16:00") && p("en").contains("07:00–16:00"));
+        assert!(p("en").contains("not clear"));
+        assert_ne!(p("tr"), p("en"));
+    }
+
+    #[test]
+    fn dampers_stay_shut_over_a_gap_and_ventilation_is_not_called_normal() {
+        // Smoke to 12:00, no value at 13:00, clean after.
+        let day = smoke_day(|h| if h == 13 { None } else { Some(if h < 13 { 60.0 } else { 0.0 }) });
+        let b = shift_plan(&day, "2026-10-24", 7, 17, &us_ca()).bms;
+        // 14:00: (0 + 60·Σ½ⁱ, i=2..11) / (Σ½ⁱ, i=0..11 less ½) = 29.97 / 1.4995 = 19.9, AQI 71.
+        assert_eq!(b.resume_at.as_deref(), Some("2026-10-24T14:00"));
+        let carried = metrics(&every_hour(&smoke_day(|h| [60.0, 0.0, 0.0].get(h as usize).copied()), "2026-10-24"));
+        assert!(carried[3].metrics["us_aqi_pm25"] < 101.0 && !carried[3].metrics.contains_key("pm25_ugm3"));
+        assert_eq!(bms(&[carried[1].clone(), carried[3].clone()], 60).resume_at, None);
+
+        let b = shift_plan(&smoke_day(|h| (h < 20).then_some(5.0)), "2026-10-24", 7, 17, &us_ca()).bms;
+        assert!(b.reason.contains("4 of 24 hours have no PM2.5 forecast"), "{}", b.reason);
+        assert!(!b.reason.contains("normal ventilation"));
+        assert_eq!(b.unknown_hours, 4);
+    }
+
+    #[test]
+    fn dampers_reopen_after_the_last_smoke_and_not_in_a_lull() {
+        let resume = |pm25: fn(u32) -> Option<f64>| shift_plan(&smoke_day(pm25), "2026-10-24", 7, 17, &us_ca()).bms.resume_at;
+        // Smoke at 08:00 and again at 15:00. NowCast at w = 0.5 falls from 100 through 50 to 25 (AQI 81).
+        assert_eq!(resume(|h| Some(if h == 8 || h == 15 { 200.0 } else { 0.0 })).as_deref(), Some("2026-10-24T17:00"));
+        // The same morning smoke, and no forecast from 20:00: nobody can say the evening is clear.
+        assert_eq!(resume(|h| (h < 20).then_some(if h == 8 { 200.0 } else { 0.0 })), None);
+    }
+
+    #[test]
+    fn a_monitor_that_could_not_be_compared_is_not_called_absent() {
+        let plan = |pm25| {
+            let ctx = Context { ground: Some(ground("2026-10-24T06:00", pm25)), ..Default::default() };
+            shift_plan_with(&smoke_day(|h| (h != 6).then_some(5.0)), "2026-10-24", 7, 17, &us_ca(), &ctx).confidence
+        };
+        let c = plan(180.0);
+        assert_eq!(c.level, "model-only");
+        assert!(c.notes[0].contains("read 180.0") && c.notes[0].contains("not compared"), "{:?}", c.notes);
+        assert!(plan(-999.0).notes[0].contains("no usable reading"));
+        // With a forecast for that hour, a missing-value code must not halve it or count as agreement.
+        let (out, note) = ground_adjust(&smoke_day(|_| Some(40.0)), &ground("2026-10-24T06:00", -999.0));
+        assert!(note.is_none() && out[6].pm25 == Some(40.0));
     }
 }
