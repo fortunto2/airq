@@ -380,6 +380,9 @@ fn reading_behind(metric: &str) -> &str {
     }
 }
 
+/// The metrics that look back over earlier hours.
+const AVERAGES: [&str; 4] = ["us_aqi_pm25", "pm25_nowcast_ugm3", "pm25_24h_ugm3", "pm10_24h_ugm3"];
+
 /// Whether the hour has the numbers this rule is checked with. Without them the rule is neither
 /// crossed nor kept: the hour is unknown.
 fn checkable(h: &Hour, r: &Rule) -> bool {
@@ -679,9 +682,16 @@ pub fn shift_plan_with(raw: &[RawHour], date: &str, start: u32, end: u32, book: 
         _ => None,
     };
     let mut all = metrics(&raw);
-    // Two possible nights: every hour is as bad as in the worse of them.
+    // Two possible nights: every hour is as bad as in the worse of them, and an average only one of
+    // them has may warn but leaves the hour unread.
     for (h, o) in all.iter_mut().zip(other.into_iter().flatten()) {
-        for (name, v) in o.metrics {
+        let one_sided: Vec<&str> = AVERAGES
+            .into_iter()
+            .filter(|m| h.metrics.contains_key(*m) != o.metrics.contains_key(*m))
+            .map(reading_behind)
+            .collect();
+        h.metrics.retain(|m, _| !one_sided.contains(&m.as_str()));
+        for (name, v) in o.metrics.into_iter().filter(|(m, _)| !one_sided.contains(&m.as_str())) {
             h.metrics.entry(name).and_modify(|x| *x = x.max(v)).or_insert(v);
         }
     }
@@ -1210,6 +1220,22 @@ mod tests {
         assert!((fire_note(60.0, 10.0, &[[60.0, 12.6]]).unwrap().nearest_km - 144.5).abs() < 1.0);
         assert!(fire_note(0.0, 10.0, &[[0.0, 12.6]]).is_none());
         assert!(fire_note(0.0, 179.5, &[[0.0, -179.5]]).is_some());
+    }
+
+    #[test]
+    fn an_average_only_one_order_has_can_warn_but_not_clear() {
+        // One 01:00 came and 02:00 did not. At 03:00 the last three hours are [x, -, x] or [x, -, -],
+        // and the second has no NowCast.
+        let plan_of = |three: f64| {
+            let hours: Vec<_> = (0..24).filter(|h| *h != 2).map(|h| (h, if h == 3 { three } else { 5.0 }, 20.0)).collect();
+            let ctx = Context { repeated: vec!["2026-11-01T01:00".into()], ..Default::default() };
+            shift_plan_with(&night("2026-11-01", "2026-10-31", &hours), "2026-11-01", 0, 5, &us_ca(), &ctx)
+        };
+        let p = plan_of(5.0);
+        let last = p.actions.iter().rfind(|a| a.rule == "plan").unwrap();
+        assert_eq!(clock(&last.time), "04:00", "{:?}", p.actions);
+        assert_eq!(p.bms.unknown_at, vec![["2026-11-01T01:00".to_string(), "2026-11-01T03:00".to_string()]]);
+        assert!(plan_of(200.0).actions.iter().any(|a| a.rule == "smoke-n95" && clock(&a.time) == "03:00"));
     }
 
     #[test]
